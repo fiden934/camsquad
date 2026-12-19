@@ -293,28 +293,42 @@ function renderWeapons(box,sel,onSel){
  for(const k of KEYS){const w=W[k],b=document.createElement("button");b.className="w"+(sel()===k?" sel":"");b.innerHTML=`<i>${w.icon}</i><b>${w.name}</b>`;b.onclick=()=>{onSel(k);renderWeapons(box,sel,onSel);};box.appendChild(b);}
 }
 /* ---------------- camera ---------------- */
-let cameraOn=false;
+let cameraOn=false,cameraBusy=false;
 function cameraBlocked(){
  document.body.classList.add("nocam");$("camBtn").textContent="📷 Camera needs HTTPS";
  $("status").textContent="Camera blocked here. Open this page from an HTTPS link (or localhost). Phones don't allow camera on file:// or plain http://.";
 }
+function playVideo(){const v=$("cam");if(!v.srcObject)return;const p=v.play();if(p&&p.catch)p.catch(()=>{});}
+function videoStatus(){
+ if(!cameraOn)return;
+ const v=$("cam");
+ if(!v.srcObject){$("camBtn").textContent="📷 ENABLE CAMERA";$("status").textContent="Camera not started — tap ENABLE CAMERA.";return;}
+ if(v.paused){$("camBtn").textContent="▶ START VIDEO";$("status").textContent="Camera is on but video is paused — tap START VIDEO.";return;}
+ $("camBtn").textContent="✓ Camera on";
+ $("status").textContent=v.videoWidth?`Camera streaming ${v.videoWidth}×${v.videoHeight} • create or join a room`:"Camera starting…";
+}
 async function camera(manual){
- if(cameraOn)return;
- if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){cameraBlocked();if(manual)toast("Camera needs an HTTPS link");return;}
+ if(cameraOn||cameraBusy)return;
+ cameraBusy=true;
+ if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){cameraBusy=false;cameraBlocked();if(manual)toast("Camera needs an HTTPS link");return;}
  try{
   const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}},audio:false});
-  $("cam").srcObject=s;
-  try{await $("cam").play();}catch(err){/* mobile autoplay may need a tap; video starts on the next interaction */}
-  cameraOn=true;document.body.classList.remove("nocam");$("camBtn").textContent="✓ Camera on";
-  $("status").textContent="Camera on • create or join a room below";
+  const v=$("cam");
+  v.srcObject=s;
+  v.onloadedmetadata=()=>{playVideo();videoStatus();};
+  v.oncanplay=()=>{playVideo();videoStatus();};
+  playVideo();
+  cameraOn=true;document.body.classList.remove("nocam");
+  setTimeout(videoStatus,400);
  }catch(e){
   document.body.classList.add("nocam");$("camBtn").textContent="📷 ENABLE CAMERA";
   const msg=e&&e.name==="NotAllowedError"?"Permission denied. Allow camera in your browser settings, then tap ENABLE CAMERA."
    :e&&e.name==="NotFoundError"?"No camera found on this device."
    :"Could not start camera. Tap ENABLE CAMERA to retry.";
   $("status").textContent=msg;if(manual)toast(msg);
- }
+ }finally{cameraBusy=false;}
 }
+setInterval(videoStatus,1000);
 /* ---------------- solo ---------------- */
 function spawnDrone(){
  const min=Math.min(vw,vh),r=Math.random()<.25?min*.023:Math.random()<.2?min*.046:min*.033;
@@ -459,10 +473,10 @@ addEventListener("keydown",e=>{
  if(e.key==="Escape")leave();
 });
 function leave(){net?.stop();net=null;me=null;mode="solo";phase="waiting";down=false;$("room").classList.add("hide");show("menu");}
-$("camBtn").onclick=()=>{initAudio();camera(true);};
-// iOS Safari only shows the permission prompt from a real tap. Ask on the
-// first interaction if the automatic attempt was blocked.
-addEventListener("pointerdown",()=>{if(!cameraOn)camera(true);},{once:true});
+$("camBtn").onclick=()=>{initAudio();if(cameraOn)playVideo();else camera(true);};
+// iOS Safari only asks for camera from a real tap, and may block video
+// autoplay even after permission. Every tap retries starting the stream.
+addEventListener("pointerdown",()=>{if(!cameraOn)camera(true);else if($("cam").paused)playVideo();});
 $("soloBtn").onclick=()=>{initAudio();startSolo();};
 $("createBtn").onclick=()=>{initAudio();const a="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";let c="";for(let i=0;i<6;i++)c+=a[Math.floor(Math.random()*a.length)];connect(c);};
 $("joinBtn").onclick=()=>{initAudio();const c=$("code").value.trim().toUpperCase();if(!/^[A-Z0-9]{6}$/.test(c)){toast("Enter a 6-character room code");return;}connect(c);};
